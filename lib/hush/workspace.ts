@@ -12,6 +12,7 @@ export const PERIODS = {
 export const PERIOD_KEYS = ["5m", "15m", "1h", "4h", "1D"] as const;
 export type Period = keyof typeof PERIODS;
 export type Side = "buy" | "sell";
+export type MarketSource = "pro" | "public";
 
 export type MarketSummary = {
   market: MarketId;
@@ -41,6 +42,7 @@ export type MarketTrade = {
 };
 
 export type MarketSnapshot = {
+  sources: { summary: MarketSource | null; chart: MarketSource | null; trades: MarketSource | null };
   market: MarketId;
   period: Period;
   summary: MarketSummary | null;

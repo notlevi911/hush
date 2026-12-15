@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cashPerToken } from "@/lib/hush/order";
 import type { MarketId } from "@/lib/hush/market";
-import type { PaperOrder, PaperQuote } from "@/lib/hush/workspace";
+import type { PaperOrder, PaperQuote, Side } from "@/lib/hush/workspace";
 import { ProviderError } from "./http";
 
 const STARTING = 100_000_000_000n;
@@ -58,9 +58,15 @@ export class PaperStore {
     return this.db.prepare("SELECT market, raw, cost FROM positions WHERE account = ? ORDER BY market").all(account) as Holding[];
   }
 
-  history(account: string, offset = 0) {
-    const rows = this.db.prepare("SELECT payload FROM orders WHERE account = ? ORDER BY filled DESC, id DESC LIMIT ? OFFSET ?")
-      .all(account, PAGE_SIZE + 1, offset) as { payload: string }[];
+  history(account: string, offset = 0, filters: { market?: MarketId; side?: Side } = {}) {
+    const market = filters.market ?? null;
+    const side = filters.side ?? null;
+    const rows = this.db.prepare(`
+      SELECT payload FROM orders WHERE account = ?
+      AND (? IS NULL OR json_extract(payload, '$.market') = ?)
+      AND (? IS NULL OR json_extract(payload, '$.side') = ?)
+      ORDER BY filled DESC, id DESC LIMIT ? OFFSET ?
+    `).all(account, market, market, side, side, PAGE_SIZE + 1, offset) as { payload: string }[];
     return { orders: rows.slice(0, PAGE_SIZE).map(row => JSON.parse(row.payload) as PaperOrder), hasMoreOrders: rows.length > PAGE_SIZE };
   }
 

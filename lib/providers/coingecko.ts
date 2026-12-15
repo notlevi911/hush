@@ -6,7 +6,7 @@ import { Exact } from "@/lib/hush/amount";
 import { WINDOW, USDC_MINT, type Market } from "@/lib/hush/market";
 import type { Candle, Coverage, Trade } from "@/lib/hush/replay";
 import type { Range } from "@/lib/hush/ticket";
-import { PERIODS, type MarketCandle, type MarketSummary, type MarketTrade, type Period } from "@/lib/hush/workspace";
+import { PERIODS, type MarketCandle, type MarketSource, type MarketSummary, type MarketTrade, type Period } from "@/lib/hush/workspace";
 import { decimalValue, ProviderError, providerIssue, readJson, requireKey, shortCache } from "./http";
 
 const poolSchema = z.object({
@@ -90,7 +90,7 @@ export function parsePool(payload: unknown, market: Market) {
 }
 
 type Pool = ReturnType<typeof parsePool>;
-const cachedPool = shortCache<Pool>(120_000, 2);
+const cachedPool = shortCache<Pool>(60_000, 2);
 export const loadPool = (market: Market) => cachedPool(market.pool, async () =>
   parsePool(await cg(market, "", { include: "base_token,quote_token,dex", include_composition: "true" }), market));
 
@@ -220,11 +220,33 @@ export async function loadTrades(market: Market, range: Range) {
   };
 }
 
-export async function marketSummary(market: Market): Promise<MarketSummary> {
-  const pool = await loadPool(market);
+type Sourced<T> = { value: T; source: MarketSource };
+
+async function publicPoolRead(market: Market, suffix: string, params: Record<string, string>) {
+  const url = new URL(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${market.pool}${suffix}`);
+  url.search = new URLSearchParams(params).toString();
+  return readJson("GeckoTerminal", url);
+}
+
+function marketRead<T>(pro: () => Promise<T>, publicRead: () => Promise<T>): Promise<Sourced<T>> {
+  return pro().then(value => ({ value, source: "pro" as const })).catch(async error => {
+    const fallbackCodes = ["missing_config", "provider_auth", "provider_access", "rate_limited", "provider_unavailable"];
+    if (process.env.COINGECKO_PUBLIC_FALLBACK !== "true" || !(error instanceof ProviderError) ||
+        !fallbackCodes.includes(error.code)) throw error;
+    return { value: await publicRead(), source: "public" };
+  });
+}
+
+const publicSummary = shortCache<Pool>(120_000, 2);
+export async function marketSummary(market: Market): Promise<Sourced<MarketSummary>> {
+  const { value: pool, source } = await marketRead(() => loadPool(market),
+    () => publicSummary(market.pool, async () => parsePool(
+      await publicPoolRead(market, "", { include: "base_token,quote_token,dex" }), market)));
   return {
-    market: market.symbol, price: pool.price, change: pool.change,
-    volume: pool.volume, reserve: pool.reserveUsd, updatedAt: Date.parse(pool.fetchedAt),
+    source, value: {
+      market: market.symbol, price: pool.price, change: pool.change,
+      volume: pool.volume, reserve: pool.reserveUsd, updatedAt: Date.parse(pool.fetchedAt),
+    },
   };
 }
 
@@ -255,13 +277,16 @@ export function parseMarketCandles(payload: unknown, market: Market, period: Per
 }
 
 const cachedMarketChart = shortCache<MarketCandle[]>(19_000, 10);
+const publicChart = shortCache<MarketCandle[]>(60_000, 10);
 export function marketCandles(market: Market, period: Period) {
-  return cachedMarketChart(`${market.pool}:${period}`, async () => {
-    const { frame, aggregate } = PERIODS[period];
-    return parseMarketCandles(await cg(market, `/ohlcv/${frame}`, {
-      aggregate: String(aggregate), limit: "260", currency: "usd", token: market.mint, include_empty_intervals: "true",
-    }), market, period);
-  });
+  const { frame, aggregate } = PERIODS[period];
+  const params = { aggregate: String(aggregate), limit: "260", currency: "usd", token: market.mint, include_empty_intervals: "true" };
+  const path = `/ohlcv/${frame}`;
+  const key = `${market.pool}:${period}`;
+  return marketRead(
+    () => cachedMarketChart(key, async () => parseMarketCandles(await cg(market, path, params), market, period)),
+    () => publicChart(key, async () => parseMarketCandles(await publicPoolRead(market, path, params), market, period)),
+  );
 }
 
 const marketTrade = z.object({
@@ -294,5 +319,8 @@ export function parseMarketTrades(payload: unknown, market: Market, now = Date.n
 }
 
 const cachedRecent = shortCache<MarketTrade[]>(18_000, 2);
-export const recentTrades = (market: Market) => cachedRecent(market.pool, async () =>
-  parseMarketTrades(await cg(market, "/trades", {}), market));
+const publicRecent = shortCache<MarketTrade[]>(60_000, 2);
+export const recentTrades = (market: Market) => marketRead(
+  () => cachedRecent(market.pool, async () => parseMarketTrades(await cg(market, "/trades", {}), market)),
+  () => publicRecent(market.pool, async () => parseMarketTrades(await publicPoolRead(market, "/trades", {}), market)),
+);

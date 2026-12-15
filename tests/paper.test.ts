@@ -51,6 +51,16 @@ describe("paper ledger", () => {
     expect(db.account(account)).toMatchObject({ cash: "99996000000", realized: "-4000000", positions: [] });
   });
 
+  it("filters order history by market and side within the account", () => {
+    db.saveQuote(account, preview("one"), 0);
+    db.saveQuote(account, preview("two", { market: "NVDAx" }), 0);
+    db.execute(account, "one", time + 1);
+    db.execute(account, "two", time + 2);
+    expect(db.history(account, 0, { market: "NVDAx", side: "buy" }).orders.map(order => order.id)).toEqual(["two"]);
+    expect(db.history(account, 0, { side: "sell" }).orders).toEqual([]);
+    expect(db.history("other", 0, { market: "NVDAx" }).orders).toEqual([]);
+  });
+
   it("rechecks funds and rolls back a second preview after the first spends the same balance", () => {
     const allCash = { inputRaw: "100000000000", input: "100000" };
     db.saveQuote(account, preview("one", allCash), 0);

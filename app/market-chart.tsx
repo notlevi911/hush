@@ -6,12 +6,12 @@ import {
   createChart, type IChartApi, type ISeriesApi, type MouseEventParams, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { CandlestickChart, ChartNoAxesCombined, Maximize } from "lucide-react";
-import { PERIOD_KEYS, type MarketCandle, type Period } from "@/lib/hush/workspace";
+import { PERIOD_KEYS, type MarketCandle, type MarketSource, type Period } from "@/lib/hush/workspace";
 import { number, usd, utc, utcDate } from "./format";
 
 type ChartMode = "candles" | "line";
-const RISE = "#52d5aa";
-const FALL = "#f27684";
+const RISE = "#66d4bd";
+const FALL = "#f387ae";
 const time = (seconds: number) => seconds as UTCTimestamp;
 const formatTime = (value: Time) => typeof value === "number" ? `${utcDate(value)} ${utc(value)} UTC` : String(value);
 
@@ -32,14 +32,15 @@ function movingAverage(candles: MarketCandle[]) {
   });
 }
 
-export function MarketChart({ data, period, onPeriod, loading, error, symbol }: {
+export function MarketChart({ data, period, onPeriod, loading, error, symbol, source }: {
   data: MarketCandle[]; period: Period; onPeriod: (period: Period) => void;
-  loading: boolean; error: string | null; symbol: string;
+  loading: boolean; error: string | null; symbol: string; source: MarketSource;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const handles = useRef<Handles | null>(null);
   const byTime = useRef(new Map<number, MarketCandle>());
   const fitted = useRef(false);
+  const previousBars = useRef<MarketCandle[]>([]);
   const [mode, setMode] = useState<ChartMode>("candles");
   const [sma, setSma] = useState(false);
   const [volume, setVolume] = useState(true);
@@ -51,27 +52,28 @@ export function MarketChart({ data, period, onPeriod, loading, error, symbol }: 
     const chart = createChart(container.current, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0d1623" },
-        textColor: "#98a9bf", fontFamily: "IBM Plex Mono, monospace", fontSize: 11,
+        background: { type: ColorType.Solid, color: "#181d34" },
+        textColor: "#a4b0d2", fontFamily: "IBM Plex Mono, monospace", fontSize: 11,
         attributionLogo: false,
       },
-      grid: { vertLines: { color: "#1e2b3b" }, horzLines: { color: "#1e2b3b" } },
-      rightPriceScale: { borderColor: "#28384c" },
-      timeScale: { borderColor: "#28384c", timeVisible: true, secondsVisible: false, rightOffset: 5 },
+      grid: { vertLines: { color: "#282f51" }, horzLines: { color: "#282f51" } },
+      rightPriceScale: { borderColor: "#333d67" },
+      timeScale: { borderColor: "#333d67", timeVisible: true, secondsVisible: false, rightOffset: 5 },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#7589a2", style: LineStyle.Dashed, labelBackgroundColor: "#36475d" },
-        horzLine: { color: "#7589a2", style: LineStyle.Dashed, labelBackgroundColor: "#36475d" },
+        vertLine: { color: "#8593c4", style: LineStyle.Dashed, labelBackgroundColor: "#394a7c" },
+        horzLine: { color: "#8593c4", style: LineStyle.Dashed, labelBackgroundColor: "#394a7c" },
       },
       localization: { timeFormatter: formatTime },
     });
     const candles = chart.addSeries(CandlestickSeries, {
       upColor: RISE, downColor: FALL, wickUpColor: RISE, wickDownColor: FALL, borderVisible: false,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+      priceLineColor: "#8a91ff",
     });
-    const line = chart.addSeries(LineSeries, { color: RISE, lineWidth: 2, crosshairMarkerRadius: 3 });
+    const line = chart.addSeries(LineSeries, { color: "#9b94fc", lineWidth: 2, crosshairMarkerRadius: 3 });
     const average = chart.addSeries(LineSeries, {
-      color: "#e6b76e", lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+      color: "#e7ba70", lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
     });
     const volume = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" }, priceScaleId: "volume", lastValueVisible: false, priceLineVisible: false,
@@ -95,16 +97,34 @@ export function MarketChart({ data, period, onPeriod, loading, error, symbol }: 
     const api = handles.current;
     if (!api) return;
     byTime.current = new Map(data.map(row => [row.time, row]));
-    api.candles.setData(data.map(row => ({
+    const prior = previousBars.current;
+    const last = data.at(-1);
+    const append = data.length === prior.length + 1;
+    const stableHistory = last && prior.length > 0 && (append || data.length === prior.length) &&
+      data.slice(0, -1).every((row, index) => row === prior[index]);
+    const toCandle = (row: MarketCandle) => ({
       time: time(row.time), open: Number(row.open), high: Number(row.high), low: Number(row.low), close: Number(row.close),
-    })));
-    api.line.setData(data.map(row => ({ time: time(row.time), value: Number(row.close) })));
-    api.volume.setData(data.map(row => ({
+    });
+    const toLine = (row: MarketCandle) => ({ time: time(row.time), value: Number(row.close) });
+    const toVolume = (row: MarketCandle) => ({
       time: time(row.time), value: Number(row.volume),
-      color: Number(row.close) >= Number(row.open) ? "#2e8c768a" : "#a450638a",
-    })));
-    api.average.setData(movingAverage(data));
-    if (data.length && !fitted.current) {
+      color: Number(row.close) >= Number(row.open) ? "#61e5c678" : "#e687af71",
+    });
+    const average = movingAverage(data);
+    if (stableHistory && last && last.time >= prior.at(-1)!.time) {
+      api.candles.update(toCandle(last));
+      api.line.update(toLine(last));
+      api.volume.update(toVolume(last));
+      const ma = average.at(-1);
+      if (ma) api.average.update(ma);
+    } else {
+      api.candles.setData(data.map(toCandle));
+      api.line.setData(data.map(toLine));
+      api.volume.setData(data.map(toVolume));
+      api.average.setData(average);
+    }
+    previousBars.current = data;
+    if (data.length && (!fitted.current || (prior.length < 32 && data.length >= 32))) {
       api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, data.length - 96), to: data.length + 4 });
       fitted.current = true;
     }
@@ -144,7 +164,7 @@ export function MarketChart({ data, period, onPeriod, loading, error, symbol }: 
         {formatTime(time(row.time))}, open {row.open}, high {row.high}, low {row.low}, close {row.close}, volume {row.volume} USD
       </span>}
     </div>
-    <div className="chart-frame" aria-label="Price chart. Use the left and right arrow keys to read candle values."
+    <div className="chart-frame" data-bars={data.length} aria-label="Price chart. Use the left and right arrow keys to read candle values."
       tabIndex={data.length ? 0 : -1} onBlur={() => setKeyboardIndex(null)} onKeyDown={event => {
         if (!data.length || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
         event.preventDefault();
@@ -156,7 +176,8 @@ export function MarketChart({ data, period, onPeriod, loading, error, symbol }: 
     </div>
     <div className="chart-footer">
       <span>Prices in USD · UTC</span>
-      <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a>
+      <a href={source === "public" ? "https://www.geckoterminal.com/" : "https://www.coingecko.com/en/api"}
+        target="_blank" rel="noreferrer">{source === "public" ? "On-chain data provided by GeckoTerminal" : "Powered by CoinGecko API"}</a>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">Lightweight Charts™</a>
     </div>
   </section>;

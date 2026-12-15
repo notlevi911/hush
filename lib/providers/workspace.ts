@@ -2,7 +2,7 @@ import "server-only";
 import { WINDOW, closedEdge, type Market } from "@/lib/hush/market";
 import { minimum, toBase } from "@/lib/hush/amount";
 import { guardedVolume, participationUnits } from "@/lib/hush/liquidity";
-import type { MarketSnapshot, Period, SizeGuide } from "@/lib/hush/workspace";
+import type { MarketSnapshot, MarketSource, Period, SizeGuide } from "@/lib/hush/workspace";
 import { loadCandles, loadTrades, marketCandles, marketSummary, recentTrades } from "./coingecko";
 import { providerIssue } from "./http";
 
@@ -11,15 +11,18 @@ export async function marketSnapshot(market: Market, period: Period): Promise<Ma
     marketSummary(market), marketCandles(market, period), recentTrades(market),
   ]);
   const issues: MarketSnapshot["issues"] = [];
-  function pick<T>(part: PromiseSettledResult<T>, section: string, fallback: T) {
+  function pick<T>(part: PromiseSettledResult<{ value: T; source: MarketSource }>, section: string, fallback: T) {
     if (part.status === "fulfilled") return part.value;
     issues.push({ section, ...providerIssue(part.reason) });
-    return fallback;
+    return { value: fallback, source: null };
   }
+  const pool = pick(summary, "Market stats", null);
+  const bars = pick(candles, "Chart", []);
+  const tape = pick(trades, "Recent trades", []);
   return {
     market: market.symbol, period, fetchedAt: Date.now(),
-    summary: pick(summary, "Market stats", null), candles: pick(candles, "Chart", []),
-    trades: pick(trades, "Recent trades", []), issues,
+    sources: { summary: pool.source, chart: bars.source, trades: tape.source },
+    summary: pool.value, candles: bars.value, trades: tape.value, issues,
   };
 }
 

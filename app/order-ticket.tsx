@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, Check, LockKeyhole, ScanLine, Settings2, Timer, Waves } from "lucide-react";
 import { Exact, fromBase } from "@/lib/hush/amount";
@@ -193,7 +194,7 @@ export function OrderTicket({ market, portfolio, ready, onFill }: {
           </button>
         </div>}
         {receipt && <div className="receipt" role="status"><Check size={15} /><span>
-          Paper {receipt.side} filled · {number(receipt.quantity, 8)} {receipt.market}
+          Paper {receipt.side} filled · {number(receipt.quantity, 8)} {receipt.market} <Link href="/orders">View orders</Link>
         </span></div>}
       </div>
     </section>
@@ -219,7 +220,7 @@ export function OrderTicket({ market, portfolio, ready, onFill }: {
             <div><dt>Usable volume</dt><dd>{usd(guide.usable)}</dd></div>
             <div><dt>Largest wallet share</dt><dd>{percent(guide.topWalletShare)}</dd></div>
           </dl>
-          <p className="route-names">{guide.message}</p>
+          <p className="route-names">{guide.message} <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Powered by CoinGecko API</a></p>
           {guide.amount !== "0" && <button type="button" className="secondary" onClick={() => {
             setAmount(fromBase(guide.amount).toFixed()); clearQuote();
           }}>Use {usdc(guide.amount)} USDC</button>}

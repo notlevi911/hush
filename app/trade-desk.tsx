@@ -1,21 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowUpRight, AudioLines, ChartCandlestick, CircleHelp, Clock3, Layers2, RefreshCw, WalletCards,
+  ArrowUpRight, Clock3, Radio, RefreshCw,
 } from "lucide-react";
 import { MARKET_IDS, MARKETS, poolUrl, type MarketId } from "@/lib/hush/market";
-import type { MarketSummary, MarketSnapshot, PaperOrder, Period, Portfolio, Valuation } from "@/lib/hush/workspace";
+import { mergeCandles, mergeTrades } from "@/lib/hush/market-feed";
+import type { MarketSummary, MarketSnapshot, Period } from "@/lib/hush/workspace";
 import { api } from "./api-client";
 import { Activity, type ActivityTab } from "./activity";
-import { compact, fullUtc, number, usd, usdc } from "./format";
+import { compact, fullUtc, number, usd } from "./format";
 import { MarketChart } from "./market-chart";
 import { OrderTicket } from "./order-ticket";
+import { MarketFlow } from "./market-flow";
+import { usePaperAccount } from "./paper-account";
+import { useMarketFeed } from "./use-market-feed";
 
 const PREVIEW_SEC = 90;
-const defaultMarket: MarketId = "COINx";
-const defaultPeriod: Period = "15m";
+const defaultMarket: MarketId = "NVDAx";
+const defaultPeriod: Period = "5m";
 const emptyCandles: MarketSnapshot["candles"] = [];
+const emptyTrades: MarketSnapshot["trades"] = [];
 type Watchlist = { markets: { symbol: MarketId; summary: MarketSummary | null }[] };
 
 const changeText = (value: string | null | undefined) => value == null ? "—"
@@ -31,17 +36,19 @@ export function TradeDesk() {
   const [snapshots, setSnapshots] = useState<Record<string, MarketSnapshot>>({});
   const [watchlist, setWatchlist] = useState<Watchlist | null>(null);
   const [feedError, setFeedError] = useState<{ key: string; message: string } | null>(null);
-  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
-  const [accountError, setAccountError] = useState<string | null>(null);
-  const [values, setValues] = useState<Valuation[]>([]);
+  const { portfolio, error: accountError, refresh: refreshAccount } = usePaperAccount();
   const [view, setView] = useState<ActivityTab>("Trades");
-  const [offset, setOffset] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [now, setNow] = useState(0);
-  const [latestOrder, setLatestOrder] = useState<PaperOrder | null>(null);
   const key = `${market}:${period}`;
   const snapshot = snapshots[key] ?? null;
-  const recentTrade = snapshot?.trades[0];
+  const live = useMarketFeed(market, period);
+  const pollEvery = live.state === "streaming" ? 60000 : 22000;
+  const history = snapshot?.candles ?? emptyCandles;
+  const savedTrades = snapshot?.trades ?? emptyTrades;
+  const candles = useMemo(() => mergeCandles(history, live.candles), [history, live.candles]);
+  const trades = useMemo(() => mergeTrades(savedTrades, live.trades), [savedTrades, live.trades]);
+  const recentTrade = trades[0];
   const summary = snapshot?.summary ?? watchlist?.markets.find(item => item.symbol === market)?.summary;
   const delayed = Boolean(!recentTrade || (Math.max(now, snapshot?.fetchedAt ?? 0) - recentTrade.time) / 1000 > PREVIEW_SEC || feedError?.key === key);
 
@@ -63,9 +70,10 @@ export function TradeDesk() {
           const prior = previous[key];
           const next = { ...result };
           if (prior) {
-            if (result.issues.some(issue => issue.section === "Chart")) next.candles = prior.candles;
-            if (result.issues.some(issue => issue.section === "Recent trades")) next.trades = prior.trades;
-            if (!next.summary) next.summary = prior.summary;
+            next.sources = { ...next.sources };
+            if (!next.sources.chart) { next.candles = prior.candles; next.sources.chart = prior.sources.chart; }
+            if (!next.sources.trades) { next.trades = prior.trades; next.sources.trades = prior.sources.trades; }
+            if (!next.summary) { next.summary = prior.summary; next.sources.summary = prior.sources.summary; }
           }
           return { ...previous, [key]: next };
         });
@@ -77,7 +85,7 @@ export function TradeDesk() {
       }
     }
     void load();
-    const timer = window.setInterval(() => { void load(); }, 22000);
+    const timer = window.setInterval(() => { void load(); }, pollEvery);
     const visible = () => { if (document.visibilityState === "visible") void load(); };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -85,7 +93,7 @@ export function TradeDesk() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [key, market, period, refreshKey]);
+  }, [key, market, period, refreshKey, pollEvery]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,119 +107,77 @@ export function TradeDesk() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [refreshKey]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void api<Portfolio>(`/api/paper/portfolio?offset=${offset}`, undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) {
-        setPortfolio(result);
-        setAccountError(null);
-      }
-    }).catch(failure => {
-      if (!controller.signal.aborted) setAccountError(failure instanceof Error ? failure.message : "Paper account unavailable.");
-    });
-    return () => controller.abort();
-  }, [offset, latestOrder, refreshKey]);
-
-  const refreshValues = useCallback(() => {
-    setRefreshKey(key => key + 1);
-  }, []);
-  useEffect(() => {
-    if (view !== "Positions" || !portfolio?.positions.length) return;
-    const controller = new AbortController();
-    const load = () => {
-      if (document.visibilityState === "visible") void api<Valuation[]>("/api/paper/valuation", undefined, controller.signal).then(result => {
-        if (!controller.signal.aborted) setValues(result);
-      }).catch(() => {});
-    };
-    load();
-    const timer = window.setInterval(load, 25000);
-    return () => { controller.abort(); window.clearInterval(timer); };
-  }, [portfolio, refreshKey, view]);
-
-  function openPortfolio(tab: ActivityTab) {
-    setView(tab);
-    const activity = document.getElementById("activity");
-    activity?.scrollIntoView({ block: "start" });
-    activity?.focus({ preventScroll: true });
-  }
-
-  function onFill(order: PaperOrder) {
-    setLatestOrder(order);
-    setOffset(0);
-    setView("Orders");
-  }
-
   const { name, pool } = MARKETS[market];
   const last = recentTrade?.time ? fullUtc(recentTrade.time / 1000) : null;
   const chartError = feedError?.key === key ? feedError.message
     : snapshot?.issues.find(issue => issue.section === "Chart")?.message ?? null;
-  const displayPrice = summary?.price ?? snapshot?.candles.at(-1)?.close;
+  const displayPrice = live.trades[0]?.price ?? live.candles.at(-1)?.close ?? recentTrade?.price ?? summary?.price;
+  const updatedVolume = live.flow ? Number(live.flow.day.buyVolume) + Number(live.flow.day.sellVolume) : null;
+  const publicData = snapshot && Object.values(snapshot.sources).includes("public");
+  const sourceLabel = publicData ? live.state === "streaming" ? "Pro stream · public snapshot" : "GeckoTerminal fallback"
+    : snapshot && Object.values(snapshot.sources).includes("pro") ? "Powered by CoinGecko API" : "Market data";
+  const activitySnapshot = snapshot && { ...snapshot, trades };
+  const transport = live.state === "streaming" ? "Streaming online"
+    : snapshot ? "Polling" : "Connecting";
+  const priceText = usd(displayPrice ?? null);
 
-  return <>
-    <header className="topbar" id="top">
-      <div className="topbar-inner">
-        <a href="#top" className="brand" aria-label="Hush home"><span><AudioLines size={19} /></span>hush</a>
-        <nav aria-label="Main navigation">
-          <a className="selected-nav" href="#market"><ChartCandlestick size={16} /> Markets</a>
-          <button type="button" onClick={() => openPortfolio("Positions")}><WalletCards size={16} /> Portfolio</button>
-          <button type="button" onClick={() => openPortfolio("Orders")}><Layers2 size={16} /> Orders</button>
-        </nav>
-        <div className="top-account">
-          <span className="paper-badge">Paper account</span>
-          <span className="cash-top">{portfolio ? usdc(portfolio.cash) : "—"} <small>USDC</small></span>
+  return (
+    <main className="workspace" id="market">
+      <div className="desk-intro">
+        <div><h1>Markets</h1><p>Tokenized equities on Solana</p></div>
+        <div className="desk-source">
+          <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer"><Radio size={15} /> {sourceLabel}</a>
+          <span className={`connection ${live.state === "streaming" ? "on" : ""}`}><i />{transport}</span>
         </div>
       </div>
-    </header>
-    <main className="workspace" id="market">
+      <div className="market-ribbon" aria-label="Watchlist">
+        {MARKET_IDS.map(id => {
+          const stats = id === market && summary ? summary : watchlist?.markets.find(item => item.symbol === id)?.summary;
+          return <button key={id} className="watch-market" aria-pressed={market === id} type="button" onClick={() => setMarket(id)}>
+            <Asset market={id} small />
+            <span className="watch-name"><b>{id}</b><small>{MARKETS[id].name}</small></span>
+            <span className="watch-numbers"><b>{id === market && displayPrice ? priceText : usd(stats?.price ?? null)}</b>
+              <small className={Number(stats?.change) < 0 ? "negative" : "positive"}>{changeText(stats?.change)}</small></span>
+          </button>;
+        })}
+      </div>
       <div className="desk-grid">
-        <aside className="watch-column">
-          <section className="panel watchlist" aria-label="Watchlist">
-            <div className="watch-heading"><h2>Watchlist</h2><span>Solana</span></div>
-            {MARKET_IDS.map(id => {
-              const stats = id === market && summary ? summary : watchlist?.markets.find(item => item.symbol === id)?.summary;
-              return <button key={id} className="watch-market" aria-pressed={market === id} type="button" onClick={() => setMarket(id)}>
-                <Asset market={id} small />
-                <span className="watch-name"><b>{id}</b><small>{MARKETS[id].name}</small></span>
-                <span className="watch-numbers"><b>{usd(stats?.price ?? null)}</b>
-                  <small className={Number(stats?.change) < 0 ? "negative" : "positive"}>{changeText(stats?.change)}</small></span>
-              </button>;
-            })}
-          </section>
-          <section className="panel venue-card" aria-label="Reference pool">
-            <div className="venue-heading"><span className="venue-icon"><Layers2 size={16} /></span><div><h2>Raydium CLMM</h2><p>Reference pool</p></div></div>
-            <dl className="pairs"><div><dt>Network</dt><dd>Solana</dd></div><div><dt>Quote asset</dt><dd>USDC</dd></div>
-              <div><dt>Pool liquidity</dt><dd>{summary?.reserve ? `$${compact(Number(summary.reserve))}` : "—"}</dd></div></dl>
-            <a className="external-pool" href={poolUrl(pool)} target="_blank" rel="noreferrer">View pool <ArrowUpRight size={13} /></a>
-          </section>
-          <p className="watch-foot"><CircleHelp size={14} /> Charts track the reference pool. Jupiter may quote other venues.</p>
-        </aside>
         <div className="market-column">
-          <section className="panel market-header" aria-label="Market overview">
-            <div className="pair-head">
-              <Asset market={market} />
-              <div><h1>{market}<span> / USDC</span></h1><p>{name}</p></div>
-              <span className="pool-pill">Raydium</span>
-              <button type="button" className="icon-button refresh-market" onClick={refreshValues} aria-label="Refresh market data"><RefreshCw size={15} /></button>
-            </div>
-            <dl className="market-stats">
-              <div className="market-price"><dt>Pool price</dt><dd>{usd(displayPrice ?? null)}</dd></div>
-              <div><dt>24h change</dt><dd className={Number(summary?.change) < 0 ? "negative" : "positive"}>{changeText(summary?.change)}</dd></div>
-              <div><dt>24h volume</dt><dd>{summary?.volume ? `$${compact(Number(summary.volume))}` : "—"}</dd></div>
-              <div><dt>Liquidity</dt><dd>{summary?.reserve ? `$${compact(Number(summary.reserve))}` : "—"}</dd></div>
-            </dl>
-            <p className="feed-status">
-              <i className={delayed ? "delayed" : ""} /> {snapshot ? feedError?.key === key ? "Market refresh unavailable" : delayed ? "Quiet pool" : "Live market feed" : "Connecting to market data"}
-              {last && <span><Clock3 size={12} /> Last trade {last}</span>}
-            </p>
-          </section>
-          {chartError && snapshot?.candles.length ? <p className="alert">Chart refresh unavailable. Showing the last received candles.</p> : null}
-          <MarketChart key={key} data={snapshot?.candles ?? emptyCandles} period={period} onPeriod={setPeriod}
-            loading={!snapshot && !chartError} error={chartError} symbol={market} />
-          <Activity view={view} onView={setView} snapshot={snapshot} portfolio={portfolio} values={values} error={accountError}
-            refresh={refreshValues} now={Math.max(now, snapshot?.fetchedAt ?? 0)} offset={offset} onOffset={setOffset} />
+          <div className="market-stage">
+            <section className="market-header" aria-label="Market overview">
+              <div className="market-heading">
+                <div className="pair-head">
+                  <Asset market={market} />
+                  <div><h2>{market}<span> / USDC</span></h2><p>{name}</p></div>
+                </div>
+                <div className="market-tools">
+                  <a className="pool-pill" href={poolUrl(pool)} target="_blank" rel="noreferrer">Raydium CLMM <ArrowUpRight size={13} /></a>
+                  <button type="button" className="icon-button refresh-market" onClick={() => setRefreshKey(value => value + 1)} aria-label="Refresh market data"><RefreshCw size={15} /></button>
+                </div>
+              </div>
+              <dl className="market-stats">
+                <div className="market-price"><dt>Last pool price</dt><dd className="price-tick" key={priceText}>{priceText}</dd></div>
+                <div><dt>24h change</dt><dd className={Number(summary?.change) < 0 ? "negative" : "positive"}>{changeText(summary?.change)}</dd></div>
+                <div><dt>24h volume</dt><dd>{updatedVolume !== null ? `$${compact(updatedVolume)}` : summary?.volume ? `$${compact(Number(summary.volume))}` : "—"}</dd></div>
+                <div><dt>Pool liquidity</dt><dd>{summary?.reserve ? `$${compact(Number(summary.reserve))}` : "—"}</dd></div>
+              </dl>
+              <p className="feed-status">
+                <i className={delayed ? "delayed" : ""} />
+                {feedError?.key === key ? "Market refresh unavailable" : delayed ? "Quiet pool" : "Recent trades"}
+                {last && <span><Clock3 size={12} /> Last trade {last}</span>}
+              </p>
+            </section>
+            {chartError && candles.length && live.state !== "streaming" ? <p className="alert chart-alert">Chart refresh unavailable. Showing the last received candles.</p> : null}
+            <MarketChart key={key} data={candles} period={period} onPeriod={setPeriod}
+              loading={!snapshot && !chartError} error={chartError} symbol={market} source={snapshot?.sources.chart ?? "pro"} />
+          </div>
+          <Activity market={market} view={view} onView={setView} snapshot={activitySnapshot} liveTradeId={live.trades[0]?.id} />
         </div>
-        <OrderTicket key={market} market={market} portfolio={portfolio} ready={Boolean(portfolio) && !accountError} onFill={onFill} />
+        <div className="execution-column">
+          <OrderTicket key={market} market={market} portfolio={portfolio} ready={Boolean(portfolio) && !accountError} onFill={refreshAccount} />
+          <MarketFlow flow={live.flow} pool={poolUrl(pool)} />
+        </div>
       </div>
     </main>
-  </>;
+  );
 }

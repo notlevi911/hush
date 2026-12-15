@@ -1,5 +1,5 @@
-import { TradeDesk } from "./trade-desk";
+import { redirect } from "next/navigation";
 
 export default function Home() {
-  return <TradeDesk />;
+  redirect("/markets");
 }

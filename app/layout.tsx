@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
-import "@fontsource-variable/geist";
+import "@fontsource-variable/manrope";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./globals.css";
+import { PaperAccountProvider } from "./paper-account";
+import { WorkspaceNav } from "./workspace-nav";
 
 export const metadata: Metadata = {
   title: "hush — Solana trading workspace",
@@ -9,5 +11,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body><PaperAccountProvider><WorkspaceNav />{children}</PaperAccountProvider></body></html>;
 }
