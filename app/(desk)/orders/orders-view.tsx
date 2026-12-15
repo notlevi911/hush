@@ -5,9 +5,10 @@ import Link from "next/link";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { MARKET_IDS, type MarketId } from "@/lib/hush/market";
 import type { PaperOrder, Side } from "@/lib/hush/workspace";
-import { api } from "../api-client";
-import { fullUtc, instantUtc, number, usd, usdc } from "../format";
-import { usePaperAccount } from "../paper-account";
+import { AssetIcon } from "@/app/asset-icon";
+import { api } from "@/app/api-client";
+import { fullUtc, instantUtc, number, usd, usdc } from "@/app/format";
+import { usePaperAccount } from "@/app/paper-account";
 
 type History = { orders: PaperOrder[]; hasMoreOrders: boolean };
 const PAGE_SIZE = 50;
@@ -54,7 +55,7 @@ export function OrdersView() {
           <th scope="col">Fill price</th><th scope="col">Total (USDC)</th><th scope="col">Status</th></tr></thead>
         <tbody>{history?.orders.map(order => <tr key={order.id}>
           <td title={instantUtc(order.time)}>{fullUtc(order.time / 1000).replace(" UTC", "")}</td>
-          <th scope="row">{order.market}</th><td className={order.side === "buy" ? "positive" : "negative"}>{order.side === "buy" ? "Buy" : "Sell"}</td>
+          <th scope="row"><span className="table-market"><AssetIcon market={order.market} size={22} />{order.market}</span></th><td className={order.side === "buy" ? "positive" : "negative"}>{order.side === "buy" ? "Buy" : "Sell"}</td>
           <td>{number(order.quantity, 8)}</td><td>{usd(order.price)}</td><td>{usdc(order.cash)}</td><td><span className="filled">Paper fill</span></td>
         </tr>)}
         {!history?.orders.length && <tr><td colSpan={7} className="empty-row">{error ??

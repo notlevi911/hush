@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { TradeDesk } from "../trade-desk";
+import { TradeDesk } from "@/app/trade-desk";
 
 export const metadata: Metadata = { title: "Markets · hush" };
 

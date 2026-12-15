@@ -8,6 +8,7 @@ import { MARKET_IDS, MARKETS, poolUrl, type MarketId } from "@/lib/hush/market";
 import { mergeCandles, mergeTrades } from "@/lib/hush/market-feed";
 import type { MarketSummary, MarketSnapshot, Period } from "@/lib/hush/workspace";
 import { api } from "./api-client";
+import { AssetIcon } from "./asset-icon";
 import { Activity, type ActivityTab } from "./activity";
 import { compact, fullUtc, number, usd } from "./format";
 import { MarketChart } from "./market-chart";
@@ -25,10 +26,6 @@ type Watchlist = { markets: { symbol: MarketId; summary: MarketSummary | null }[
 
 const changeText = (value: string | null | undefined) => value == null ? "—"
   : `${Number(value) > 0 ? "+" : ""}${number(value, 2)}%`;
-
-function Asset({ market, small = false }: { market: MarketId; small?: boolean }) {
-  return <span aria-hidden="true" className={`asset ${market.toLowerCase()} ${small ? "small-asset" : ""}`}>{market[0]}</span>;
-}
 
 export function TradeDesk() {
   const [market, setMarket] = useState<MarketId>(defaultMarket);
@@ -134,7 +131,7 @@ export function TradeDesk() {
         {MARKET_IDS.map(id => {
           const stats = id === market && summary ? summary : watchlist?.markets.find(item => item.symbol === id)?.summary;
           return <button key={id} className="watch-market" aria-pressed={market === id} type="button" onClick={() => setMarket(id)}>
-            <Asset market={id} small />
+            <AssetIcon market={id} size={32} />
             <span className="watch-name"><b>{id}</b><small>{MARKETS[id].name}</small></span>
             <span className="watch-numbers"><b>{id === market && displayPrice ? priceText : usd(stats?.price ?? null)}</b>
               <small className={Number(stats?.change) < 0 ? "negative" : "positive"}>{changeText(stats?.change)}</small></span>
@@ -147,7 +144,7 @@ export function TradeDesk() {
             <section className="market-header" aria-label="Market overview">
               <div className="market-heading">
                 <div className="pair-head">
-                  <Asset market={market} />
+                  <AssetIcon market={market} size={44} />
                   <div><h2>{market}<span> / USDC</span></h2><p>{name}</p></div>
                 </div>
                 <div className="market-tools">

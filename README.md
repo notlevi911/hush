@@ -4,6 +4,8 @@ hush is a paper trading desk for tokenized US equities on Solana. Compare COINx 
 
 Built for the [CoinGecko × Superteam Long Tail hackathon, Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data/). The initial workspace, live Pro feeds, liquidity sizing, and the Markets, Portfolio and Orders workspaces were built during the December 2026 event.
 
+![Hush landing page with a glowing lilac canopy](docs/screenshots/landing.jpg)
+
 ## Run locally
 
 Use Node.js 22.13 or later.
@@ -52,7 +54,7 @@ Jupiter returns read-only ExactIn quotes without a taker. Order review shows the
 
 ## Try the full flow
 
-1. The app opens on **Markets**. Choose COINx or NVDAx. Set the chart interval and inspect the latest trades or compare USDC venues.
+1. Select **Open terminal** on the landing page to open Markets. Choose COINx or NVDAx. Set the chart interval and inspect the latest trades or compare USDC venues.
 2. Open **Liquidity sizing** on a buy ticket and check the last closed five-minute window. Use a size from the panel or enter an amount directly.
 3. Select **Review order**. Check the price, estimated minimum, and max impact, then confirm the paper order before the quote expires.
 4. Open **Portfolio** and **Orders**. Use **Max** on the sell ticket to close the exact raw paper position.
@@ -67,4 +69,4 @@ npm run build
 npm start
 ```
 
-Chart rendering uses [Lightweight Charts™](https://www.tradingview.com/) by TradingView, Inc., under the Apache 2.0 license.
+Chart rendering uses [Lightweight Charts™](https://www.tradingview.com/) by TradingView, Inc., under the Apache 2.0 license. Token icons come from the [xStocks issuer metadata](https://docs.xstocks.fi/developers). The landing uses a procedural [Three.js](https://threejs.org/) canopy.

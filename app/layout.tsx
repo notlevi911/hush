@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/manrope";
+import "@fontsource/antonio/400.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./globals.css";
-import { PaperAccountProvider } from "./paper-account";
 import { WorkspaceNav } from "./workspace-nav";
 
 export const metadata: Metadata = {
@@ -11,5 +11,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body><PaperAccountProvider><WorkspaceNav />{children}</PaperAccountProvider></body></html>;
+  return <html lang="en"><body><WorkspaceNav />{children}</body></html>;
 }

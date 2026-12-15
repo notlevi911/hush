@@ -6,9 +6,10 @@ import { ArrowUpRight, RefreshCw, WalletCards } from "lucide-react";
 import { Exact } from "@/lib/hush/amount";
 import { MARKETS } from "@/lib/hush/market";
 import type { Valuation } from "@/lib/hush/workspace";
-import { api } from "../api-client";
-import { instantUtc, number, usd, usdc } from "../format";
-import { usePaperAccount } from "../paper-account";
+import { AssetIcon } from "@/app/asset-icon";
+import { api } from "@/app/api-client";
+import { instantUtc, number, usd, usdc } from "@/app/format";
+import { usePaperAccount } from "@/app/paper-account";
 
 export function PortfolioView() {
   const { portfolio, error, refresh } = usePaperAccount();
@@ -71,7 +72,8 @@ export function PortfolioView() {
           const mark = marks[i];
           const pnl = mark?.cash != null ? new Exact(mark.cash).minus(position.cost).toFixed() : null;
           return <tr key={position.market}>
-            <th scope="row"><span className="position-name">{position.market}<small>{MARKETS[position.market].name}</small></span></th>
+            <th scope="row"><span className="table-market"><AssetIcon market={position.market} size={32} />
+              <span className="position-name">{position.market}<small>{MARKETS[position.market].name}</small></span></span></th>
             <td>{number(position.quantity, 8)}</td><td>{usd(position.averageCost)}</td><td>{usdc(position.cost)} USDC</td>
             <td title={mark?.issue ?? (mark?.fetchedAt ? instantUtc(mark.fetchedAt) : "Valuation pending")}>{mark?.cash != null ? `${usdc(mark.cash)} USDC` : "—"}</td>
             <td className={pnl === null ? "" : Number(pnl) >= 0 ? "positive" : "negative"}>{pnl === null ? "—" : `${usdc(pnl)} USDC`}</td>

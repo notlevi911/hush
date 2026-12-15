@@ -52,26 +52,26 @@ export function MarketChart({ data, period, onPeriod, loading, error, symbol, so
     const chart = createChart(container.current, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#181d34" },
-        textColor: "#a4b0d2", fontFamily: "IBM Plex Mono, monospace", fontSize: 11,
+        background: { type: ColorType.Solid, color: "#1b1521" },
+        textColor: "#c2afc8", fontFamily: "IBM Plex Mono, monospace", fontSize: 11,
         attributionLogo: false,
       },
-      grid: { vertLines: { color: "#282f51" }, horzLines: { color: "#282f51" } },
-      rightPriceScale: { borderColor: "#333d67" },
-      timeScale: { borderColor: "#333d67", timeVisible: true, secondsVisible: false, rightOffset: 5 },
+      grid: { vertLines: { color: "#34283e" }, horzLines: { color: "#34283e" } },
+      rightPriceScale: { borderColor: "#46364f" },
+      timeScale: { borderColor: "#46364f", timeVisible: true, secondsVisible: false, rightOffset: 5 },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#8593c4", style: LineStyle.Dashed, labelBackgroundColor: "#394a7c" },
-        horzLine: { color: "#8593c4", style: LineStyle.Dashed, labelBackgroundColor: "#394a7c" },
+        vertLine: { color: "#ac8db3", style: LineStyle.Dashed, labelBackgroundColor: "#694a70" },
+        horzLine: { color: "#ac8db3", style: LineStyle.Dashed, labelBackgroundColor: "#694a70" },
       },
       localization: { timeFormatter: formatTime },
     });
     const candles = chart.addSeries(CandlestickSeries, {
       upColor: RISE, downColor: FALL, wickUpColor: RISE, wickDownColor: FALL, borderVisible: false,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
-      priceLineColor: "#8a91ff",
+      priceLineColor: "#c09acd",
     });
-    const line = chart.addSeries(LineSeries, { color: "#9b94fc", lineWidth: 2, crosshairMarkerRadius: 3 });
+    const line = chart.addSeries(LineSeries, { color: "#d9acdd", lineWidth: 2, crosshairMarkerRadius: 3 });
     const average = chart.addSeries(LineSeries, {
       color: "#e7ba70", lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
     });
