@@ -1,12 +1,15 @@
-import { MARKETS, VERIFIED_WINDOW } from "@/lib/hush/market";
-import { DEFAULT_TICKET } from "@/lib/hush/ticket";
-import { envKey } from "@/lib/providers/http";
+import { MARKETS } from "@/lib/hush/market";
+import { marketSummary } from "@/lib/providers/coingecko";
+import { envKey, providerIssue } from "@/lib/providers/http";
 import { json } from "@/lib/providers/route";
 
-export function GET() {
-  return json({
-    defaults: DEFAULT_TICKET, verifiedWindow: VERIFIED_WINDOW, markets: Object.values(MARKETS),
-    providers: { coinGecko: Boolean(envKey("COINGECKO_API_KEY")), jupiter: Boolean(envKey("JUPITER_API_KEY")),
-      solanaOverride: Boolean(process.env.SOLANA_RPC_URL?.trim()) },
-  });
+export async function GET() {
+  const markets = await Promise.all(Object.values(MARKETS).map(async market => {
+    try {
+      return { ...market, summary: await marketSummary(market), issue: null };
+    } catch (error) {
+      return { ...market, summary: null, issue: providerIssue(error) };
+    }
+  }));
+  return json({ markets, providers: { coinGecko: Boolean(envKey("COINGECKO_API_KEY")), jupiter: Boolean(envKey("JUPITER_API_KEY")) } });
 }

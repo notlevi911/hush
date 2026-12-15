@@ -1,7 +1,6 @@
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const WINDOW = 300;
 export const SLIPPAGE_BPS = 50;
-export const IMPACT_LIMIT = "0.5";
 
 export const MARKETS = {
   COINx: {
@@ -20,14 +19,9 @@ export const MARKETS = {
   },
 } as const;
 
-export const VERIFIED_WINDOW = {
-  market: "COINx",
-  start: Date.UTC(2026, 11, 14, 11) / 1000,
-  end: Date.UTC(2026, 11, 14, 23) / 1000,
-} as const;
-
 export type MarketId = keyof typeof MARKETS;
 export type Market = (typeof MARKETS)[MarketId];
+export const MARKET_IDS = Object.keys(MARKETS) as MarketId[];
 
 export const poolUrl = (pool: string) => `https://www.geckoterminal.com/solana/pools/${pool}`;
 export const closedEdge = (now = Date.now()) => Math.floor(now / 1000 / WINDOW) * WINDOW;

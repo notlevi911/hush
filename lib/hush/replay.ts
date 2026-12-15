@@ -1,4 +1,5 @@
-import { Exact, fromBase, minimum, USDC_SCALE, toBase } from "./amount";
+import { Exact, fromBase, minimum, toBase } from "./amount";
+import { guardedVolume, participationUnits } from "./liquidity";
 import { WINDOW } from "./market";
 import type { Range, Ticket } from "./ticket";
 
@@ -62,28 +63,15 @@ export function runReplay(ticket: Ticket, data: ReplayData) {
     const time = data.start + index * WINDOW;
     const candle = candles.get(time);
     const observed = candle?.volume ?? null;
-    const positive = observed !== null && new Exact(observed).gt(0);
     const windowTrades = trades.get(time) ?? [];
     const fetch = data.coverage.get(time);
-    const wallets = new Map<string, InstanceType<typeof Exact>>();
-    for (const trade of windowTrades) {
-      wallets.set(trade.wallet, (wallets.get(trade.wallet) ?? new Exact(0)).plus(trade.usd));
-    }
-    const totalTradeUsd = Array.from(wallets.values()).reduce((sum, usd) => sum.plus(usd), new Exact(0));
-    const covered = positive && fetch?.complete === true && totalTradeUsd.gt(0);
-    const largest = covered ? Exact.max(...wallets.values()) : null;
-    const top = largest?.div(totalTradeUsd) ?? null;
-    const rest = largest && largest.times(2).gt(totalTradeUsd) ? totalTradeUsd.minus(largest) : null;
-    const usable = covered
-      ? (rest ? new Exact(observed!).times(rest).div(totalTradeUsd) : new Exact(observed!)).toString()
-      : observed === "0" ? "0" : null;
+    const guarded = guardedVolume(observed, windowTrades, fetch?.complete === true);
+    const { positive, covered, usable } = guarded;
     const priceCheck: PriceCheck = !candle ? "data_gap"
       : !candle.close || !ceiling || (ticket.ceiling && data.explicitBasisUnknown) ? "price_unavailable"
       : new Exact(candle.close).gt(ceiling) ? "above_ceiling" : "pass";
 
-    const baseLimit = new Exact(observed ?? 0).times(rate).times(USDC_SCALE);
-    const guardedLimit = rest ? baseLimit.times(rest).div(totalTradeUsd) : baseLimit;
-    const adaptiveLimit = usable === null ? 0n : BigInt(guardedLimit.floor().toFixed(0));
+    const adaptiveLimit = participationUnits(observed, guarded, ticket.participation);
     const adaptive = priceCheck === "pass" ? minimum(adaptiveRemaining, maximum, adaptiveLimit) : 0n;
     const fixed = priceCheck === "pass" ? minimum(fixedRemaining, maximum, fixedSize(budget, windows, index === windows - 1)) : 0n;
     const adaptiveReason: Reason = priceCheck !== "pass" ? priceCheck
@@ -99,11 +87,11 @@ export function runReplay(ticket: Ticket, data: ReplayData) {
 
     return {
       time, decisionAt: time + WINDOW, open: candle?.open ?? null, close: candle?.close ?? null,
-      observed, usable, priceCheck, topWalletShare: top?.toString() ?? null,
-      distinctWallets: covered ? wallets.size : null,
+      observed, usable, priceCheck, topWalletShare: guarded.top,
+      distinctWallets: guarded.wallets,
       coverage: !candle ? "gap" as const : !positive ? "empty" as const : covered ? "complete" as const : "unknown" as const,
       coverageReason: positive && !covered ? fetch?.reason ?? "No valid trades in this positive-volume window." : null,
-      tradeCount: windowTrades.length, reportedTradeUsd: totalTradeUsd.toString(),
+      tradeCount: guarded.count, reportedTradeUsd: guarded.tradeUsd.toString(),
       sample: windowTrades.slice(0, 5),
       adaptive: proposal(adaptive, adaptiveReason, observed, usable),
       fixed: proposal(fixed, fixedReason, observed, usable),

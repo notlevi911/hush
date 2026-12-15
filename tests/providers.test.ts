@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { MARKETS, USDC_MINT } from "@/lib/hush/market";
-import { compareSizes, evaluateQuote, type QuoteAttempt } from "@/lib/hush/quotes";
-import { parseCandles, parsePool, readTrades } from "@/lib/providers/coingecko";
+import { quoteExpired } from "@/lib/hush/quotes";
+import { displayAmount, pricePass, rawToken } from "@/lib/hush/order";
+import { parseCandles, parseMarketCandles, parseMarketTrades, parsePool, readTrades } from "@/lib/providers/coingecko";
 import { readJson } from "@/lib/providers/http";
 import { parseOrder } from "@/lib/providers/jupiter";
 import { parseMintUnits } from "@/lib/providers/solana";
@@ -87,10 +88,6 @@ function quoteBody(impact = "-0.5") {
     routePlan: [{ swapInfo: { ammKey: market.pool, label: "Raydium" } }], expireAt: null,
   };
 }
-function quoteAttempt(impact = "-0.5"): QuoteAttempt {
-  return { amount: amount.toString(), quote: parseOrder(quoteBody(impact), market, amount, now, now).quote, issue: null };
-}
-
 it("rejects expired, invalid, mismatched and wallet-bearing orders", () => {
   const body = quoteBody();
   expect(() => parseOrder({ ...body, expireAt: new Date(now).toISOString() }, market, amount, now, now)).toThrow(/expired/);
@@ -100,14 +97,25 @@ it("rejects expired, invalid, mismatched and wallet-bearing orders", () => {
   expect(() => parseOrder({ error: "No routes found" }, market, amount, now, now)).toThrow(/no route/);
 });
 
-it("uses the signed impact magnitude and converts quote minimum output into scaled display units", () => {
-  expect(evaluateQuote(quoteAttempt(), units, "2", now)).toMatchObject({
-    status: "pass", impactPass: true, pricePass: true, effectivePrice: "2", minimumDisplay: "5",
-  });
-  expect(evaluateQuote(quoteAttempt("-0.501"), units, "2", now)).toMatchObject({ impactPass: false, pricePass: true });
-  expect(evaluateQuote(quoteAttempt(), units, "1.99", now)).toMatchObject({ impactPass: true, pricePass: false });
-  expect(evaluateQuote(quoteAttempt(), { ...units, verified: false }, "2", now)).toMatchObject({ status: "unavailable", pricePass: null });
-  expect(evaluateQuote(quoteAttempt(), units, "2", now + 30_000).status).toBe("unavailable");
+it("converts quote units and applies exact buy and sell price bounds", () => {
+  const quote = parseOrder(quoteBody(), market, amount, now, now).quote;
+  expect(quote.impact).toBe("-0.5");
+  expect(displayAmount(quote.minimumOut, units).toString()).toBe("5");
+  expect(rawToken("5", units)).toBe(250n);
+  expect(pricePass("buy", amount, 250n, units, "2")).toBe(true);
+  expect(pricePass("buy", amount, 250n, units, "1.99")).toBe(false);
+  expect(pricePass("sell", amount, 250n, units, "2")).toBe(true);
+  expect(pricePass("sell", amount, 250n, units, "2.01")).toBe(false);
+  expect(quoteExpired(quote, now + 30_000)).toBe(true);
+});
+
+it("validates both spot directions and only accepts verified zero-slippage firm routes", () => {
+  const buy = { ...quoteBody(), slippageBps: 0, otherAmountThreshold: "340", router: "jupiterz" };
+  expect(parseOrder(buy, market, amount, now, now, { side: "buy", firmRoutes: true }).slippageBps).toBe(0);
+  expect(() => parseOrder({ ...buy, router: "metis" }, market, amount, now, now, { side: "buy", firmRoutes: true })).toThrow(/invalid/);
+  const sell = { ...quoteBody(), inputMint: market.mint, outputMint: USDC_MINT };
+  expect(parseOrder(sell, market, amount, now, now, { side: "sell", firmRoutes: true }).quote.inAmount).toBe(amount.toString());
+  expect(() => parseOrder(sell, market, amount, now, now)).toThrow(/mismatched/);
 });
 
 it("reads mint decimals and selects the active multiplier at the Solana activation timestamp", () => {
@@ -124,14 +132,23 @@ it("reads mint decimals and selects the active multiplier at the Solana activati
   expect(parseMintUnits(payload, 8, 90, 100)).toMatchObject({ decimals: 8, multiplier: "1.25", verified: false });
 });
 
-it("deduplicates simultaneous sizes and bounds impact retries while preserving all attempts", async () => {
-  const get = vi.fn(async (size: bigint) => ({
-    ...quoteAttempt("-3"), amount: size.toString(),
-  }));
-  const comparison = await compareSizes({ full: 128n, fixed: 128n, adaptive: 64n }, get, units, "3", () => now);
-  expect(get.mock.calls.map(([size]) => size)).toEqual([128n, 64n, 32n, 16n, 8n]);
-  expect(comparison.adaptive.map(attempt => attempt.amount)).toEqual(["64", "32", "16", "8"]);
-  const priceOnly = vi.fn(async () => quoteAttempt());
-  const price = await compareSizes({ full: amount, fixed: amount, adaptive: amount }, priceOnly, units, "1", () => now);
-  expect(price.adaptive).toHaveLength(1);
+it("parses live chart bars and refuses future or impossible candles", () => {
+  const meta = { base: { address: market.mint }, quote: { address: USDC_MINT } };
+  const base = [start, 100, 102, 99, 101, 0];
+  const invalid = [start, 100, 95, 99, 101, 0];
+  const later = [start + 300, 101, 102, 98, 99, 40];
+  const data = { data: { attributes: { ohlcv_list: [base, invalid, later] } }, meta };
+  expect(parseMarketCandles(data, market, "5m", now)).toEqual([
+    { time: start, open: "100", high: "102", low: "99", close: "101", volume: "0" },
+  ]);
+});
+
+it("derives live trade direction from verified mints and deduplicates trade identities", () => {
+  const trade = { id: "trade", attributes: {
+    ...rawTrade("trade", start).attributes, from_token_address: market.mint, to_token_address: USDC_MINT,
+    price_from_in_usd: "103.85", price_to_in_usd: "1",
+  } };
+  expect(parseMarketTrades({ data: [trade, trade] }, market, now)).toEqual([
+    { id: "trade", time: start * 1000, side: "sell", price: "103.85", usd: "20", signature: "1".repeat(64) },
+  ]);
 });

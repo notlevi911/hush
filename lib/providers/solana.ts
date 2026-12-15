@@ -20,14 +20,14 @@ const scale = z.object({
 });
 export type MintUnits = { decimals: number; multiplier: string; verified: boolean; note: string };
 
-export function parseMintUnits(payload: unknown, expectedDecimals: number, start: number, now: number): MintUnits {
+export function parseMintUnits(payload: unknown, expectedDecimals: number | undefined, start: number, now: number): MintUnits {
   const result = accounts.safeParse(payload);
   if (!result.success) throw new ProviderError("unit_basis_unknown", "Solana RPC did not supply parsed mint accounts.");
   const [asset, usdc] = result.data.result.value;
   const info = asset.data.parsed.info;
   if (asset.owner !== TOKEN_2022 || usdc.owner !== SPL_TOKEN || usdc.data.parsed.info.decimals !== 6 ||
-      info.decimals !== expectedDecimals || info.extensions?.some(ext => ext.extension === "interestBearingConfig")) {
-    throw new ProviderError("unit_basis_unknown", "Solana mint units do not match the verified pool metadata.");
+      (expectedDecimals !== undefined && info.decimals !== expectedDecimals) || info.extensions?.some(ext => ext.extension === "interestBearingConfig")) {
+    throw new ProviderError("unit_basis_unknown", "Solana returned unsupported or mismatched mint units.");
   }
   const extension = scale.safeParse(info.extensions?.find(ext => ext.extension === "scaledUiAmountConfig")?.state);
   if (!extension.success) throw new ProviderError("unit_basis_unknown", "The xStock multiplier could not be read.");
@@ -54,7 +54,7 @@ function rpcUrl() {
   throw new ProviderError("missing_config", "SOLANA_RPC_URL must be a valid HTTPS server URL.", 503);
 }
 
-export async function loadMintUnits(market: Market, expectedDecimals: number, start: number) {
+export async function loadMintUnits(market: Market, expectedDecimals: number | undefined, start: number) {
   const payload = await cache(market.mint, () => readJson("Solana RPC", rpcUrl(), {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts",

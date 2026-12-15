@@ -8,7 +8,7 @@ export const number = (value: string | null, digits = 2) => {
 export const usd = (value: string | null) => value === null ? "—" : `$${number(value)}`;
 export const usdc = (base: string) => {
   const value = fromBase(base);
-  return number(value.toString(), value.lt("0.01") ? 6 : 2);
+  return number(value.toString(), value.abs().lt("0.01") ? 6 : 2);
 };
 export const percent = (ratio: string | null, digits = 1) => ratio === null ? "—"
   : `${new Exact(ratio).times(100).toFixed(digits)}%`;

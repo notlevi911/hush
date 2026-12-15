@@ -6,11 +6,17 @@ import { Exact } from "@/lib/hush/amount";
 import { WINDOW, USDC_MINT, type Market } from "@/lib/hush/market";
 import type { Candle, Coverage, Trade } from "@/lib/hush/replay";
 import type { Range } from "@/lib/hush/ticket";
+import { PERIODS, type MarketCandle, type MarketSummary, type MarketTrade, type Period } from "@/lib/hush/workspace";
 import { decimalValue, ProviderError, providerIssue, readJson, requireKey, shortCache } from "./http";
 
 const poolSchema = z.object({
   data: z.object({
-    attributes: z.object({ address: z.string(), reserve_in_usd: decimalValue.nullish() }),
+    attributes: z.object({
+      address: z.string(), reserve_in_usd: decimalValue.nullish(),
+      base_token_price_usd: decimalValue.nullish(),
+      price_change_percentage: z.object({ h24: decimalValue.nullish() }).optional(),
+      volume_usd: z.object({ h24: decimalValue.nullish() }).optional(),
+    }),
     relationships: z.object({
       base_token: z.object({ data: z.object({ id: z.string() }) }),
       quote_token: z.object({ data: z.object({ id: z.string() }) }),
@@ -77,6 +83,9 @@ export function parsePool(payload: unknown, market: Market) {
     baseDecimals: base.decimals, dex: "Raydium CLMM",
     reserveUsd: reserve != null && new Exact(reserve).gte(0) ? new Exact(reserve).toString() : null,
     fetchedAt: new Date().toISOString(),
+    price: normalizePrice(data.attributes.base_token_price_usd ?? null),
+    change: data.attributes.price_change_percentage?.h24 == null ? null : new Exact(data.attributes.price_change_percentage.h24).toString(),
+    volume: data.attributes.volume_usd?.h24 == null ? null : new Exact(data.attributes.volume_usd.h24).toString(),
   };
 }
 
@@ -210,3 +219,80 @@ export async function loadTrades(market: Market, range: Range) {
     issues: Array.from(new Map(chunks.flatMap(({ issue }) => issue ? [[issue.code, issue] as const] : [])).values()),
   };
 }
+
+export async function marketSummary(market: Market): Promise<MarketSummary> {
+  const pool = await loadPool(market);
+  return {
+    market: market.symbol, price: pool.price, change: pool.change,
+    volume: pool.volume, reserve: pool.reserveUsd, updatedAt: Date.parse(pool.fetchedAt),
+  };
+}
+
+const fullCandle = z.tuple([z.number().int().positive(), decimalValue, decimalValue, decimalValue, decimalValue, decimalValue]);
+
+export function parseMarketCandles(payload: unknown, market: Market, period: Period, now = Date.now()) {
+  const parsed = ohlcvSchema.safeParse(payload);
+  if (!parsed.success) throw new ProviderError("invalid_provider_data", "CoinGecko returned invalid chart data.");
+  if (parsed.data.meta.base.address !== market.mint || parsed.data.meta.quote.address !== USDC_MINT) {
+    throw new ProviderError("invalid_market", "The chart does not match the selected market.");
+  }
+  const { seconds } = PERIODS[period];
+  const current = Math.floor(now / 1000 / seconds) * seconds;
+  const data = new Map<number, MarketCandle>();
+  for (const entry of parsed.data.data.attributes.ohlcv_list) {
+    const result = fullCandle.safeParse(entry);
+    if (!result.success) continue;
+    const [time, ...values] = result.data;
+    const [open, high, low, close, volume] = values.map(value => new Exact(value));
+    if (time > current || time % seconds !== 0 || !low.gt(0) || volume.lt(0) ||
+      high.lt(Exact.max(open, close, low)) || low.gt(Exact.min(open, close))) continue;
+    data.set(time, {
+      time, open: open.toString(), high: high.toString(), low: low.toString(),
+      close: close.toString(), volume: volume.toString(),
+    });
+  }
+  return [...data.values()].sort((a, b) => a.time - b.time);
+}
+
+const cachedMarketChart = shortCache<MarketCandle[]>(19_000, 10);
+export function marketCandles(market: Market, period: Period) {
+  return cachedMarketChart(`${market.pool}:${period}`, async () => {
+    const { frame, aggregate } = PERIODS[period];
+    return parseMarketCandles(await cg(market, `/ohlcv/${frame}`, {
+      aggregate: String(aggregate), limit: "260", currency: "usd", token: market.mint, include_empty_intervals: "true",
+    }), market, period);
+  });
+}
+
+const marketTrade = z.object({
+  id: z.string().min(1).max(512),
+  attributes: z.object({
+    block_timestamp: z.string().datetime({ offset: true }), volume_in_usd: decimalValue,
+    from_token_address: z.string(), to_token_address: z.string(),
+    price_from_in_usd: decimalValue.nullish(), price_to_in_usd: decimalValue.nullish(), tx_hash: z.string().nullish(),
+  }),
+});
+
+export function parseMarketTrades(payload: unknown, market: Market, now = Date.now()) {
+  const page = z.object({ data: z.array(z.unknown()).max(300) }).safeParse(payload);
+  if (!page.success) throw new ProviderError("invalid_provider_data", "CoinGecko returned invalid recent trades.");
+  const byId = new Map<string, MarketTrade>();
+  for (const entry of page.data.data) {
+    const result = marketTrade.safeParse(entry);
+    if (!result.success) continue;
+    const { id, attributes: a } = result.data;
+    const side = a.from_token_address === USDC_MINT && a.to_token_address === market.mint ? "buy"
+      : a.from_token_address === market.mint && a.to_token_address === USDC_MINT ? "sell" : null;
+    const price = normalizePrice((side === "buy" ? a.price_to_in_usd : a.price_from_in_usd) ?? null);
+    const usd = new Exact(a.volume_in_usd);
+    const time = Date.parse(a.block_timestamp);
+    if (!side || !price || usd.lte(0) || time > now || byId.has(id)) continue;
+    byId.set(id, { id, time, side, price, usd: usd.toString(),
+      signature: a.tx_hash && isSignature(a.tx_hash) ? a.tx_hash : undefined });
+  }
+  return [...byId.values()].sort((a, b) => b.time - a.time).slice(0, 50);
+}
+
+const cachedRecent = shortCache<MarketTrade[]>(18_000, 2);
+export const recentTrades = (market: Market) => cachedRecent(market.pool, async () =>
+  parseMarketTrades(await cg(market, "/trades", {}), market));

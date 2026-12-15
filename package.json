@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "next dev",
@@ -20,6 +20,7 @@
     "@solana/addresses": "^8.6.0",
     "@solana/codecs-strings": "^8.6.0",
     "decimal.js": "^10.6.0",
+    "lightweight-charts": "^5.4.0",
     "lucide-react": "^1.92.0",
     "next": "^16.5.1",
     "react": "^19.3.1",

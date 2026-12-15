@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fixtureReplay, FIXTURE_START } from "@/fixtures/replay";
+import { fixtureReplay, FIXTURE_START } from "./support/replay";
 import { fromBase, toBase } from "@/lib/hush/amount";
 import { runReplay, type ReplayData } from "@/lib/hush/replay";
 import { DEFAULT_TICKET, replaySchema, ticketSchema } from "@/lib/hush/ticket";

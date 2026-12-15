@@ -4,7 +4,8 @@ import { z } from "zod";
 export type ProviderCode =
   | "missing_config" | "provider_auth" | "provider_access" | "rate_limited" | "provider_unavailable"
   | "invalid_provider_data" | "invalid_market" | "coverage_incomplete" | "unit_basis_unknown"
-  | "no_route" | "stale_quote" | "stale_window";
+  | "no_route" | "stale_quote" | "stale_window" | "insufficient_balance" | "order_blocked"
+  | "quote_missing" | "portfolio_unavailable";
 
 export class ProviderError extends Error {
   constructor(public code: ProviderCode, message: string, public status = 502) {

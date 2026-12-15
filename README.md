@@ -1,62 +1,44 @@
 # hush
 
-hush is a paper trading desk for USDC spot buys on Solana. Replay an adaptive strategy and a fixed schedule over the same five-minute windows, inspect the source data behind a paper proposal, and compare candidate sizes using read-only quotes.
+hush is a Solana xStock trading workspace for COINx and NVDAx. It shows live Raydium pool prices, candlesticks, volume and trades. The order ticket uses Jupiter quotes for paper buys and sells, with a portfolio and an order history that persist on the server.
 
-## Quick start
+## Run locally
 
-Use Node.js 22 or later.
+Use Node.js 22.13 or later.
 
 ```sh
 npm ci
+cp .env.example .env.local
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The synthetic COINx fixture opens with a 50,000 USDC ticket, a 12-hour window, a 2,000 USDC maximum slice, and a 10% participation cap.
-
-1. Run the paper replay. Use the **Quiet windows** filter and select the 08:05 row. Compare each proposal's observed and guarded participation.
-2. Select the 08:15 row to see how wallet concentration changes usable volume, or the 08:20 row to see the price ceiling skip both proposals.
-3. Select **Check current quotes** in fixture mode to inspect three synthetic estimates and the same price and impact checks the live panel uses.
-
-Fixture trades and quotes are synthetic. Live mode uses actual provider data and shows unavailable or partial results when a check cannot be completed.
-
-## Live data
-
-Copy the server settings template before switching to live mode.
-
-```sh
-cp .env.example .env.local
-```
+Open [localhost:3000](http://localhost:3000). Put the provider credentials in the server environment or the ignored `.env.local` file. Restart the server after changing them.
 
 | Setting | Purpose |
 | --- | --- |
-| `COINGECKO_API_KEY` | CoinGecko Pro pool data, OHLCV and historical trade range access |
-| `JUPITER_API_KEY` | Jupiter Swap V2 read-only order quotes |
-| `SOLANA_RPC_URL` | Optional HTTPS mainnet RPC override |
+| `COINGECKO_API_KEY` | CoinGecko Pro pool snapshots, candles and trades. Liquidity sizing also uses the historical trade range endpoint. |
+| `JUPITER_API_KEY` | Jupiter Swap v2 order quotes for buying, selling and valuing open paper positions. |
+| `SOLANA_RPC_URL` | Optional HTTPS mainnet RPC override for mint decimals, xStock multipliers and quote block expiry. |
+| `PAPER_DB_PATH` | Optional absolute SQLite path. Defaults to `.hush/paper.sqlite`. |
 
-Fill in the settings locally and restart the server. Pick **Live providers** and an allowlisted market. A blank replay end uses the newest completed UTC boundary. A custom UTC end must land on a five-minute boundary. The quote panel loads the newest closed window independently of the historical replay. The keys stay in server modules and the settings file is ignored by Git.
+Paper accounts start with 100,000 virtual USDC. The browser stores an HTTP-only account cookie. The server stores cash, open positions, preview expiry, receipts, and cost basis in SQLite. Keep the cookie to reopen the same account. For a self-hosted deployment, configure a writable persistent database path. The implementation assumes a Node server with persistent local storage.
 
-The preferred market is COINx, with NVDAx available as a fallback. The issuer registry and CoinGecko pool metadata agree on the Solana mint and USDC orientation for both Raydium CLMM pools. The default Solana mainnet RPC confirmed six USDC decimals and eight decimals for both xStocks. Mainnet reads supply data for paper proposals.
+## Trade and inspect the market
 
-### Verified live snapshot
+1. Pick COINx or NVDAx from the watchlist. Choose a 5m, 15m, 1h, 4h or daily interval. Pan and zoom the chart, switch to a close-price line, or toggle volume and the 20-bar moving average. The chart supports keyboard inspection with the arrow keys.
+2. Enter a buy amount in USDC or a sell amount in displayed xStock units. Use the ticket settings for a maximum buy price, a minimum sell price, or a price-impact limit.
+3. Select **Review order** to get a live Jupiter quote. Confirm the paper order before the quote expires. The simulated fill uses the minimum output in that quote. A price setting guards immediate confirmation. It does not create a resting order.
+4. Open **Positions** to see balances, average cost, cash, quote-valued positions and P&L. Open **Orders** for the durable paper fill history. Selecting **Max** when selling uses the exact full raw holding.
 
-- **COINx replay**, 2026-12-14 11:00–23:00 UTC. Select **Use verified COINx window** in live mode. CoinGecko Pro returned all 144 candles and complete trade coverage for all 35 active windows. Adaptive proposed 1,697.724144 USDC and fixed proposed 48,958.333334 USDC. Guarded participation exceeded 10% in 0 adaptive windows and 17 fixed windows.
-- **COINx live quotes**, 2026-12-15 13:33:55 UTC, with an explicit ceiling of 99.6624625197839664 USDC per COINx. Both returned routes passed the price check. The 50,000 USDC budget quoted 4.3500% absolute impact and the 347.222222 USDC fixed slice quoted 0.6356%. Both exceeded the 0.5% limit. CoinGecko lacked the latest closed candle, so the adaptive slice was skipped.
-- **NVDAx fallback quotes**, 2026-12-15 13:33:55 UTC. Jupiter returned quotes for all three sizes, including a 1.898030 USDC adaptive candidate. The active multiplier was 1.0028200945446666. CoinGecko's candle unit basis was unverified, so the comparison withheld the price verdict and suggestion.
+**Liquidity sizing** is available on the buy ticket. It sizes from the latest completed five-minute reference-pool candle and verified trade coverage, using 1 USDC ≈ 1 USD for this estimate. A dominant signer reduces usable volume when their share exceeds 50%. Missing or incomplete activity leaves sizing unavailable, while Jupiter can still return an independent route quote.
 
-These observations are recorded snapshots. The app requests fresh values for each current quote comparison.
+## Data and fills
 
-- [CoinGecko pool metadata](https://docs.coingecko.com/reference/pool-address), [OHLCV](https://docs.coingecko.com/reference/pool-ohlcv-contract-address), and [trade range](https://docs.coingecko.com/reference/pool-trades-contract-address-range)
-- [Jupiter order quotes](https://developers.jup.ag/docs/api-reference/swap/order)
-- [xStocks display units](https://docs.xstocks.fi/developers/multipliers) and [Solana Scaled UI Amount](https://solana.com/docs/tokens/extensions/scaled-ui-amount)
-
-## Model
-
-- A paper proposal uses the most recently closed candle. A missing candle skips both strategies. A reported zero-volume candle can still show the fixed proposal if the price passes.
-- Sizing uses 1 USDC ≈ 1 USD. Observed participation uses reported candle volume. Guarded participation uses usable volume after the wallet concentration heuristic. A dominant wallet is a concentration signal. It cannot establish whether trades were wash trades.
-- A range needs a valid terminal trade page and valid rows for the assessed window. An empty trade sample beside a positive-volume candle leaves the adaptive proposal and guarded metrics unassessed.
-- Fixed slices use equal original-budget portions, with the base-unit remainder in the final slice. Both strategies share the same maximum slice and ceiling. Skipped fixed amounts remain unallocated.
-- Jupiter prices use minimum output after 50 bps slippage and a 0.5 percentage-point absolute impact limit. The app excludes JupiterZ RFQ routes because their quotes return zero slippage. The quote comparison uses Solana mint units and blocks scaled-price checks when the CoinGecko unit basis is ambiguous. A Jupiter route can use venues other than the reference pool.
-- Paper allocations and quotes do not establish fills, costs saved, or execution performance. The app has no wallet connection, signing or trade submission.
+- Charts and market tape come from [CoinGecko Onchain](https://docs.coingecko.com/reference/pool-ohlcv-contract-address). The market header shows the last observed trade time. A quiet pool can have an older last candle even when Jupiter has current routes elsewhere.
+- [Jupiter Swap v2](https://developers.jup.ag/docs/api-reference/swap/order) requests use ExactIn without a taker. The quote is checked for matching mints, exact input, positive outputs, supported slippage and expiry. Quotes request 50 bps. A verified JupiterZ firm quote can return 0 bps, which the ticket shows explicitly.
+- [xStocks](https://docs.xstocks.fi/developers/multipliers) and [Solana](https://solana.com/developers/docs/tokens/extensions/scaled-ui-amount) provide the mint and display-unit conventions. Paper balances hold raw token units and apply the active multiplier for display. CoinGecko chart and trade prices remain on the provider’s basis. Price limits and paper fills use Jupiter routes in RPC-normalized display units.
+- Reviewed quotes expire after at most 30 seconds. Confirming one atomically rechecks paper balances and records a fill. Repeating an order request returns the same receipt. Position valuation uses the minimum proceeds from a fresh Jupiter sell quote at the position’s full size.
+- The app requests read-only quotes and records paper fills. It never connects to a wallet, signs a transaction, or submits a swap.
 
 ## Verification
 
@@ -68,4 +50,6 @@ npm run build
 npm start
 ```
 
-`lib/hush` holds the domain rules, `lib/providers` holds server adapters, and `fixtures` provides the no-key demo. Route handlers live in `app/api`, with the browser desk under `app`.
+The application is in `app/`. Exact arithmetic and market types live under `lib/hush/`. Provider adapters, quote verification and paper storage live under `lib/providers/`.
+
+Chart rendering uses [Lightweight Charts™](https://www.tradingview.com/) by TradingView, Inc., licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).
